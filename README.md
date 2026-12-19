@@ -1,6 +1,6 @@
 # SSH-FailWatch
 
-SSH-FailWatch scans a local OpenSSH log and flags any source IP with **5 or more failed logins in a rolling 5-minute window**. Both limits are configurable. It runs offline with Python 3.11 or newer and the standard library.
+SSH-FailWatch scans or follows a local OpenSSH log. It flags any source IP with **5 or more failed logins in a rolling 5-minute window**. Both limits are configurable. It runs offline with Python 3.11 or newer and the standard library.
 
 ## Quick start
 
@@ -55,17 +55,44 @@ python3 -m ssh_failwatch samples/auth.log --year 2026 --json
 | `--threshold N` | Minimum failures from one IP, positive integer | 5 |
 | `--window-minutes N` | Inclusive rolling interval in whole minutes, positive integer | 5 |
 | `--year YYYY` | Starting year for timestamps without a year | Current UTC year |
-| `--json` | Emit JSON on standard output | Terminal report |
+| `--follow` | Monitor new failures and print alerts as they occur | Scan once |
+| `--json` | Emit a JSON report or one JSON object per live alert | Terminal output |
 
 A completed scan exits with `0`, including when alerts are present. Check the JSON `alerts` array in automation. Input errors exit with `1` and invalid arguments with `2`. Diagnostics go to standard error.
 
+## Real-time monitoring
+
+```sh
+# Watch a readable file for new logins
+python3 -m ssh_failwatch /var/log/auth.log --follow
+
+# Send live alerts to a pipeline as newline-delimited JSON
+python3 -m ssh_failwatch /var/log/auth.log --follow --threshold 3 --window-minutes 2 --json
+
+# Replay the synthetic sample through the live detector
+python3 -m ssh_failwatch - --follow --json --year 2026 < samples/auth.log
+```
+
+For a file, `--follow` starts at the end and processes complete lines appended after startup. For `-`, it reads standard input from the first line until EOF. Press **Ctrl+C** to stop cleanly. The startup message goes to standard error, leaving standard output for alerts.
+
+The replay above produces one JSON line.
+
+```json
+{"ip":"192.0.2.42","count":5,"first_seen":"2026-01-15T10:00:00Z","last_seen":"2026-01-15T10:05:00Z"}
+```
+
+The fifth failure triggers an immediate alert. Further failures from that IP produce no additional output while its count stays at or above five. Once the count drops below five, another crossing triggers a new alert. The same rule applies to custom thresholds.
+
+Live windows use the latest failure timestamp in the stream. Late records still count if they fall inside that window. Restarting the monitor clears its history.
+
 ## How detection works
 
-1. **Parse** — `ssh_failwatch/parser.py` extracts the timestamp and validated IPv4 or IPv6 address from each matching failure. IPv4-mapped IPv6 addresses count toward the corresponding IPv4 address.
-2. **Detect** — `ssh_failwatch/detector.py` groups timestamps by IP, sorts them, and advances a rolling window one failure at a time. Each IP gets one alert for its busiest qualifying window. Ties keep the earliest window.
-3. **Report** — `ssh_failwatch/__main__.py` prints totals and alerts ordered by descending count, then IP. The first and last timestamps refer to actual failures in the reported window.
+1. **Read** — `ssh_failwatch/tail.py` polls a followed file every 200 ms. It reads a replacement file from the beginning after rotation and rewinds if the file shrinks. A file truncated and refilled past the old offset between polls can lose records.
+2. **Parse** — `ssh_failwatch/parser.py` extracts the timestamp and validated IPv4 or IPv6 address from each matching failure. IPv4-mapped IPv6 addresses count toward the corresponding IPv4 address.
+3. **Detect** — `ssh_failwatch/detector.py` counts failures in an inclusive rolling window for each IP. A batch scan sorts all failure timestamps and reports the busiest qualifying window per IP, keeping the earliest in a tie. Live monitoring keeps at most the configured threshold of timestamps per IP and periodically removes inactive addresses.
+4. **Report** — `ssh_failwatch/__main__.py` orders batch results by descending count, then IP. Live alerts are flushed individually in detection order. Both modes report the timestamps of the first and last failures in the window.
 
-This is a batch scan. It retains failure timestamps in memory until it produces the report. An alert indicates repeated failures and warrants review. The tool takes no action against the source.
+An alert indicates repeated failures and warrants review. The tool takes no action against the source.
 
 ## Input and privacy
 
