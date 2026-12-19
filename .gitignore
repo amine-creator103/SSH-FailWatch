@@ -1,0 +1,37 @@
+# Local logs, reports, and credentials
+*.log
+*.log.*
+auth.log*
+!samples/auth.log
+secure
+secure.*
+*.journal
+*.json
+*.jsonl
+logs/
+reports/
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# Python and build artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+.coverage*
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Editors and OS files
+.vscode/
+.idea/
+.DS_Store
